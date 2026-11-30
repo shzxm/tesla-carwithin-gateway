@@ -169,7 +169,10 @@ func (c *cfClient) listZones(ctx context.Context) ([]CFZone, error) {
 		Result  []CFZone `json:"result"`
 	}
 	if err := c.doJSON(ctx, http.MethodGet, "/zones?status=active&per_page=50", nil, &res); err != nil {
-		return nil, fmt.Errorf("%w %s", err, c.verifyTokenHint(ctx))
+		if strings.Contains(err.Error(), "cloudflare api ") {
+			return nil, fmt.Errorf("%w %s", err, c.verifyTokenHint(ctx))
+		}
+		return nil, err
 	}
 	return res.Result, nil
 }
@@ -193,7 +196,10 @@ func (c *cfClient) findZoneID(ctx context.Context, domain string) (string, error
 		}
 	}
 	if lastErr != nil {
-		return "", fmt.Errorf("cloudflare zone lookup failed for %s: %w %s", domain, lastErr, c.verifyTokenHint(ctx))
+		if strings.Contains(lastErr.Error(), "cloudflare api ") {
+			return "", fmt.Errorf("cloudflare zone lookup failed for %s: %w %s", domain, lastErr, c.verifyTokenHint(ctx))
+		}
+		return "", fmt.Errorf("cloudflare zone lookup failed for %s: %w", domain, lastErr)
 	}
 	return "", fmt.Errorf("cloudflare zone not found for domain %s %s", domain, c.verifyTokenHint(ctx))
 }

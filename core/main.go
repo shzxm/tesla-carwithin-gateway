@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	_ "golang.org/x/crypto/x509roots/fallback"
 )
 
 type Config struct {
