@@ -581,6 +581,16 @@
                     android:textStyle="bold" />
 
                 <Button
+                    android:id="@+id/btnCopyLogs"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="#1F2937"
+                    android:text="复制日志"
+                    android:textColor="#93C5FD"
+                    android:textSize="12sp" />
+
+                <Button
                     android:id="@+id/btnClearLogs"
                     android:layout_width="wrap_content"
                     android:layout_height="36dp"

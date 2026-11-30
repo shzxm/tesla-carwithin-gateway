@@ -40,12 +40,63 @@ type CFZone struct {
 	Name string `json:"name"`
 }
 
+type cfErrorItem struct {
+	Code       int           `json:"code"`
+	Message    string        `json:"message"`
+	ErrorChain []cfErrorItem `json:"error_chain"`
+}
+
+type cfEnvelope struct {
+	Success bool            `json:"success"`
+	Errors  []cfErrorItem   `json:"errors"`
+	Result  json.RawMessage `json:"result"`
+}
+
+func sanitizeCFToken(raw string) string {
+	s := strings.NewReplacer(
+		"\uFEFF", "",
+		"\u200B", "",
+		"\u00A0", " ",
+	).Replace(raw)
+	s = strings.TrimSpace(s)
+	if len(s) >= 7 && strings.EqualFold(s[:7], "Bearer ") {
+		s = strings.TrimSpace(s[7:])
+	}
+	return s
+}
+
 func newCFClient(token string) *cfClient {
 	return &cfClient{
-		token:   strings.TrimSpace(token),
+		token:   sanitizeCFToken(token),
 		baseURL: cfAPIBaseURL,
 		http:    &http.Client{Timeout: 20 * time.Second},
 	}
+}
+
+func formatCFErrors(errs []cfErrorItem, raw []byte) string {
+	if len(errs) == 0 {
+		s := strings.TrimSpace(string(raw))
+		if len(s) > 300 {
+			s = s[:300]
+		}
+		if s == "" {
+			return "(无详细错误字段)"
+		}
+		return s
+	}
+	parts := make([]string, 0, len(errs))
+	for _, e := range errs {
+		entry := fmt.Sprintf("[%d] %s", e.Code, e.Message)
+		if len(e.ErrorChain) > 0 {
+			sub := make([]string, 0, len(e.ErrorChain))
+			for _, c := range e.ErrorChain {
+				sub = append(sub, fmt.Sprintf("[%d] %s", c.Code, c.Message))
+			}
+			entry += " (" + strings.Join(sub, " -> ") + ")"
+		}
+		parts = append(parts, entry)
+	}
+	return strings.Join(parts, "; ")
 }
 
 func (c *cfClient) doJSON(ctx context.Context, method, endpoint string, body any, out any) error {
@@ -63,6 +114,7 @@ func (c *cfClient) doJSON(ctx context.Context, method, endpoint string, body any
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -73,8 +125,21 @@ func (c *cfClient) doJSON(ctx context.Context, method, endpoint string, body any
 	if err != nil {
 		return err
 	}
+
+	var env cfEnvelope
+	envErr := json.Unmarshal(raw, &env)
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("cloudflare api %s %s failed (%d): %s", method, endpoint, resp.StatusCode, string(raw))
+		detail := string(raw)
+		if envErr == nil {
+			detail = formatCFErrors(env.Errors, raw)
+		}
+		return fmt.Errorf("cloudflare api %s %s failed (HTTP %d): %s", method, endpoint, resp.StatusCode, detail)
+	}
+	if envErr != nil {
+		return fmt.Errorf("cloudflare api %s %s returned non-JSON response: %w (body=%s)", method, endpoint, envErr, string(raw))
+	}
+	if !env.Success {
+		return fmt.Errorf("cloudflare api %s %s returned success=false: %s", method, endpoint, formatCFErrors(env.Errors, raw))
 	}
 	if out != nil {
 		if err := json.Unmarshal(raw, out); err != nil {
@@ -84,6 +149,19 @@ func (c *cfClient) doJSON(ctx context.Context, method, endpoint string, body any
 	return nil
 }
 
+func (c *cfClient) verifyTokenHint(ctx context.Context) string {
+	var res struct {
+		Success bool `json:"success"`
+		Result  struct {
+			Status string `json:"status"`
+		} `json:"result"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/user/tokens/verify", nil, &res); err != nil {
+		return fmt.Sprintf("（Token 自检失败：%v；请确认填的是 Cloudflare API Token 而非 Global API Key，且未过期）", err)
+	}
+	return fmt.Sprintf("（Token 本身有效 status=%s，但缺少 Zone:Zone:Read 权限或 Zone Resources 未覆盖目标域名）", res.Result.Status)
+}
+
 // listZones returns all active zones accessible by the Cloudflare API Token.
 func (c *cfClient) listZones(ctx context.Context) ([]CFZone, error) {
 	var res struct {
@@ -91,10 +169,7 @@ func (c *cfClient) listZones(ctx context.Context) ([]CFZone, error) {
 		Result  []CFZone `json:"result"`
 	}
 	if err := c.doJSON(ctx, http.MethodGet, "/zones?status=active&per_page=50", nil, &res); err != nil {
-		return nil, err
-	}
-	if !res.Success {
-		return nil, errors.New("cloudflare returned success=false when listing zones")
+		return nil, fmt.Errorf("%w %s", err, c.verifyTokenHint(ctx))
 	}
 	return res.Result, nil
 }
@@ -102,6 +177,7 @@ func (c *cfClient) listZones(ctx context.Context) ([]CFZone, error) {
 // findZoneID walks up domain labels to locate the matching Cloudflare zone.
 func (c *cfClient) findZoneID(ctx context.Context, domain string) (string, error) {
 	parts := strings.Split(strings.TrimSuffix(strings.TrimSpace(domain), "."), ".")
+	var lastErr error
 	for i := 0; i < len(parts)-1; i++ {
 		candidate := strings.Join(parts[i:], ".")
 		var res struct {
@@ -109,13 +185,17 @@ func (c *cfClient) findZoneID(ctx context.Context, domain string) (string, error
 			Result  []CFZone `json:"result"`
 		}
 		if err := c.doJSON(ctx, http.MethodGet, "/zones?name="+url.QueryEscape(candidate), nil, &res); err != nil {
-			return "", err
+			lastErr = err
+			continue
 		}
 		if res.Success && len(res.Result) > 0 {
 			return res.Result[0].ID, nil
 		}
 	}
-	return "", fmt.Errorf("cloudflare zone not found for domain %s", domain)
+	if lastErr != nil {
+		return "", fmt.Errorf("cloudflare zone lookup failed for %s: %w %s", domain, lastErr, c.verifyTokenHint(ctx))
+	}
+	return "", fmt.Errorf("cloudflare zone not found for domain %s %s", domain, c.verifyTokenHint(ctx))
 }
 
 // upsertARecord creates or updates a DNS A record (with proxied=false) for DDNS.
@@ -312,9 +392,9 @@ func issueCertWithCloudflare(ctx context.Context, domain, email, cfToken, dataDi
 		}
 		defer cf.deleteTXTRecord(context.Background(), zoneID, recordID)
 
-		log.Printf("[acme] waiting 15s for Cloudflare DNS propagation...")
+		log.Printf("[acme] waiting 20s for Cloudflare DNS propagation...")
 		select {
-		case <-time.After(15 * time.Second):
+		case <-time.After(20 * time.Second):
 		case <-ctx.Done():
 			return ctx.Err()
 		}

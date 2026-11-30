@@ -44,17 +44,18 @@ class GatewayService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START, null -> {
+                val prevCfg = activeConfig
                 val cfg = GatewayConfig.load(this)
                 activeConfig = cfg
                 startForeground(NOTIFICATION_ID, buildNotification("正在启动网关...", ""))
                 acquireWakeLock()
-                scope.launch { startGateway(cfg) }
+                scope.launch { startGateway(cfg, prevCfg) }
             }
         }
         return START_STICKY
     }
 
-    private suspend fun startGateway(cfg: GatewayConfig) {
+    private suspend fun startGateway(cfg: GatewayConfig, prevCfg: GatewayConfig?) {
         GatewayLog.updateState(running = true, statusText = "正在检查 Root 与配置...", currentUpstream = "探测中...")
         GatewayLog.append("========== 启动 CarWithin Gateway ==========")
 
@@ -63,6 +64,12 @@ class GatewayService : Service() {
             GatewayLog.updateState(running = false, statusText = "启动失败：无 Root 权限")
             stopSelf()
             return
+        }
+
+        // Stop any stale proxy process and clean up previous iptables rule if IP/port changed
+        stopProxyProcessOnly()
+        if (prevCfg != null && (prevCfg.hijackIp != cfg.hijackIp || prevCfg.listenPort != cfg.listenPort)) {
+            RootIptables.removeRules(prevCfg.hijackIp, prevCfg.listenPort)
         }
 
         val iptablesResult = RootIptables.applyRules(cfg.hijackIp, cfg.listenPort)
@@ -168,11 +175,7 @@ class GatewayService : Service() {
         }
     }
 
-    private fun stopGateway() {
-        GatewayLog.updateState(running = false, statusText = "已停止", currentUpstream = "未探测")
-        discoveryJob?.cancel()
-        discoveryJob = null
-
+    private fun stopProxyProcessOnly() {
         proxyProcess?.let {
             try {
                 it.destroy()
@@ -180,6 +183,15 @@ class GatewayService : Service() {
             }
         }
         proxyProcess = null
+        RootIptables.runRoot("pkill -f libcarwithin_proxy.so 2>/dev/null || killall libcarwithin_proxy.so 2>/dev/null || true")
+    }
+
+    private fun stopGateway() {
+        GatewayLog.updateState(running = false, statusText = "已停止", currentUpstream = "未探测")
+        discoveryJob?.cancel()
+        discoveryJob = null
+
+        stopProxyProcessOnly()
 
         activeConfig?.let {
             RootIptables.removeRules(it.hijackIp, it.listenPort)

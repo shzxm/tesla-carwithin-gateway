@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -100,3 +101,53 @@ func TestCloudflareListZonesAndUpsertDDNS(t *testing.T) {
 		t.Fatalf("expected updated ip 100.64.0.2, got %s", currentIP)
 	}
 }
+
+func TestSanitizeTokenAndCFErrorDiagnostics(t *testing.T) {
+	if got := sanitizeCFToken("  Bearer \uFEFFabc123\u200B\n "); got != "abc123" {
+		t.Fatalf("unexpected sanitized token: %q", got)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/zones":
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": false,
+				"errors": []map[string]any{
+					{"code": 10000, "message": "Authentication error"},
+				},
+				"result": nil,
+			})
+		case "/user/tokens/verify":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"result":  map[string]any{"status": "active"},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cf := newCFClient("Bearer valid-token-missing-zone-perm")
+	cf.baseURL = srv.URL
+	_, err := cf.listZones(context.Background())
+	if err == nil {
+		t.Fatal("expected error when zones returns 403")
+	}
+	msg := err.Error()
+	if !containsAll(msg, "10000", "Authentication error", "status=active") {
+		t.Fatalf("expected structured error + token verify hint, got: %s", msg)
+	}
+}
+
+func containsAll(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if len(sub) > 0 && !bytes.Contains([]byte(s), []byte(sub)) {
+			return false
+		}
+	}
+	return true
+}
+

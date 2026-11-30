@@ -31,7 +31,7 @@ data class GatewayConfig(
             put("control_port", controlPort)
             put("initial_upstream", initialUpstream)
             put("tls_mode", tlsMode)
-            put("cloudflare_api_token", cloudflareApiToken.trim())
+            put("cloudflare_api_token", sanitizeToken(cloudflareApiToken))
             put("acme_email", acmeEmail.trim())
             put("cert_file", certFile)
             put("key_file", keyFile)
@@ -51,6 +51,18 @@ data class GatewayConfig(
     companion object {
         private const val PREF_NAME = "carwithin_gateway_prefs"
 
+        fun sanitizeToken(raw: String): String {
+            var s = raw
+                .replace("\uFEFF", "")
+                .replace("\u200B", "")
+                .replace("\u00A0", " ")
+                .trim()
+            if (s.startsWith("Bearer ", ignoreCase = true)) {
+                s = s.substring(7).trim()
+            }
+            return s
+        }
+
         fun load(context: Context): GatewayConfig {
             val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             return GatewayConfig(
@@ -60,7 +72,7 @@ data class GatewayConfig(
                 listenPort = sp.getInt("listen_port", 8443),
                 controlPort = sp.getInt("control_port", 18443),
                 tlsMode = sp.getString("tls_mode", "cloudflare") ?: "cloudflare",
-                cloudflareApiToken = sp.getString("cf_token", "") ?: "",
+                cloudflareApiToken = sanitizeToken(sp.getString("cf_token", "") ?: ""),
                 acmeEmail = sp.getString("acme_email", "") ?: "",
                 targetPort = sp.getInt("target_port", 9888),
                 targetMac = sp.getString("target_mac", "") ?: "",
@@ -76,7 +88,7 @@ data class GatewayConfig(
                 putInt("listen_port", config.listenPort)
                 putInt("control_port", config.controlPort)
                 putString("tls_mode", config.tlsMode)
-                putString("cf_token", config.cloudflareApiToken.trim())
+                putString("cf_token", sanitizeToken(config.cloudflareApiToken))
                 putString("acme_email", config.acmeEmail.trim())
                 putInt("target_port", config.targetPort)
                 putString("target_mac", config.targetMac.trim())

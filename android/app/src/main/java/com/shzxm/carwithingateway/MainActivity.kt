@@ -65,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     // Step 4: Start / Stop & logs
     private lateinit var btnToggle: Button
     private lateinit var btnCopyUrl: Button
+    private lateinit var btnCopyLogs: Button
     private lateinit var btnClearLogs: Button
     private lateinit var tvLogs: TextView
 
@@ -123,6 +124,7 @@ class MainActivity : AppCompatActivity() {
 
         btnToggle = findViewById(R.id.btnToggle)
         btnCopyUrl = findViewById(R.id.btnCopyUrl)
+        btnCopyLogs = findViewById(R.id.btnCopyLogs)
         btnClearLogs = findViewById(R.id.btnClearLogs)
         tvLogs = findViewById(R.id.tvLogs)
         tvLogs.movementMethod = ScrollingMovementMethod()
@@ -287,6 +289,16 @@ class MainActivity : AppCompatActivity() {
             val url = currentTeslaUrl()
             copyText("Tesla CarWithin URL", url)
             Toast.makeText(this, "已复制车机地址: $url", Toast.LENGTH_SHORT).show()
+        }
+
+        btnCopyLogs.setOnClickListener {
+            val content = GatewayLog.logsFlow.value
+            if (content.isBlank()) {
+                Toast.makeText(this, "暂无日志可复制", Toast.LENGTH_SHORT).show()
+            } else {
+                copyText("CarWithin Gateway Logs", content)
+                Toast.makeText(this, "已复制全部运行日志", Toast.LENGTH_SHORT).show()
+            }
         }
 
         btnClearLogs.setOnClickListener { GatewayLog.clear() }
