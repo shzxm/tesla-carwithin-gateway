@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -19,6 +21,51 @@ type ProxyEngine struct {
 	upstreamURL *url.URL
 	rawUpstream string
 	proxy       *httputil.ReverseProxy
+}
+
+type loggingResponseWriter struct {
+	http.ResponseWriter
+	statusCode int
+	bytes      int64
+	hijacked   bool
+}
+
+func (w *loggingResponseWriter) WriteHeader(code int) {
+	if w.statusCode == 0 {
+		w.statusCode = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *loggingResponseWriter) Write(b []byte) (int, error) {
+	if w.statusCode == 0 {
+		w.statusCode = http.StatusOK
+	}
+	n, err := w.ResponseWriter.Write(b)
+	w.bytes += int64(n)
+	return n, err
+}
+
+func (w *loggingResponseWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *loggingResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hj, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("underlying ResponseWriter does not support Hijacker")
+	}
+	w.hijacked = true
+	if w.statusCode == 0 {
+		w.statusCode = http.StatusSwitchingProtocols
+	}
+	return hj.Hijack()
+}
+
+func (w *loggingResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func NewProxyEngine(initialUpstream string) *ProxyEngine {
@@ -50,7 +97,7 @@ func NewProxyEngine(initialUpstream string) *ProxyEngine {
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			up := e.GetUpstreamString()
-			log.Printf("[proxy] upstream error (%s): %v", up, err)
+			log.Printf("[proxy] error remote=%s method=%s path=%s upstream=%s err=%v", r.RemoteAddr, r.Method, r.URL.RequestURI(), up, err)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = fmt.Fprintf(w, waitingHTML, up, err.Error())
@@ -103,13 +150,42 @@ func (e *ProxyEngine) GetUpstreamString() string {
 }
 
 func (e *ProxyEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	isWS := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	upStr := e.GetUpstreamString()
+
 	if e.GetUpstream() == nil {
+		log.Printf("[proxy] no-upstream remote=%s method=%s path=%s ws=%v ua=%q", r.RemoteAddr, r.Method, r.URL.RequestURI(), isWS, truncateStr(r.UserAgent(), 80))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = fmt.Fprintf(w, waitingHTML, "未发现主 iPhone (CarWithin)", "请确认主 iPhone 已连接热点并打开 CarWithin（9888 端口）")
 		return
 	}
-	e.proxy.ServeHTTP(w, r)
+
+	if isWS {
+		log.Printf("[proxy] ws-open remote=%s path=%s upstream=%s ua=%q", r.RemoteAddr, r.URL.RequestURI(), upStr, truncateStr(r.UserAgent(), 80))
+	}
+
+	lrw := &loggingResponseWriter{ResponseWriter: w}
+	e.proxy.ServeHTTP(lrw, r)
+
+	status := lrw.statusCode
+	if status == 0 {
+		status = http.StatusOK
+	}
+	durMs := time.Since(start).Milliseconds()
+	if isWS {
+		log.Printf("[proxy] ws-close remote=%s path=%s status=%d dur=%dms upstream=%s", r.RemoteAddr, r.URL.RequestURI(), status, durMs, upStr)
+	} else {
+		log.Printf("[proxy] http remote=%s method=%s path=%s status=%d bytes=%d dur=%dms upstream=%s", r.RemoteAddr, r.Method, r.URL.RequestURI(), status, lrw.bytes, durMs, upStr)
+	}
+}
+
+func truncateStr(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
 }
 
 // ControlHandler exposes a localhost-only JSON API for the Android app to hot-swap upstream IP & query health.

@@ -37,6 +37,7 @@ class GatewayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        GatewayLog.init(this)
         when (intent?.action) {
             ACTION_STOP -> {
                 stopGateway()
@@ -58,6 +59,9 @@ class GatewayService : Service() {
     private suspend fun startGateway(cfg: GatewayConfig, prevCfg: GatewayConfig?) {
         GatewayLog.updateState(running = true, statusText = "正在检查 Root 与配置...", currentUpstream = "探测中...")
         GatewayLog.append("========== 启动 CarWithin Gateway ==========")
+        val subnets = UpstreamDiscovery.detectLocalSubnets()
+        val subnetInfo = if (subnets.isEmpty()) "无" else subnets.joinToString(", ") { "${it.iface}:${it.localIp}/${it.prefixLength}" }
+        GatewayLog.append("[env] domain=${cfg.domain} hijack=${cfg.hijackIp}:${cfg.listenPort} targetPort=${cfg.targetPort} mac=${cfg.targetMac.ifBlank { "auto" }} ifaces=[$subnetInfo]")
 
         if (!RootIptables.hasRoot()) {
             GatewayLog.append("[错误] 未获取到 Root 权限，请在 Magisk / KernelSU 中授权！")

@@ -26,6 +26,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -59,6 +62,7 @@ class MainActivity : AppCompatActivity() {
     // Step 3: Upstream iPhone LAN target
     private lateinit var btnScanDevices: Button
     private lateinit var etTargetPort: EditText
+    private lateinit var etScanExtraPorts: EditText
     private lateinit var etTargetMac: EditText
     private lateinit var etManualUpstream: EditText
 
@@ -66,7 +70,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnToggle: Button
     private lateinit var btnCopyUrl: Button
     private lateinit var btnCopyLogs: Button
+    private lateinit var btnExportLogs: Button
     private lateinit var btnClearLogs: Button
+    private lateinit var tvLogPath: TextView
     private lateinit var tvLogs: TextView
 
     private val pickCertLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -77,10 +83,25 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) copyUriToFile(uri, "manual_privkey.pem", "私钥 privkey.pem")
     }
 
+    private val exportLogsLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) {
+            try {
+                val report = GatewayLog.buildDiagnosticReport(this, readConfigFromUi())
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(report.toByteArray(Charsets.UTF_8))
+                }
+                Toast.makeText(this, "诊断日志已导出保存", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "导出日志失败: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private val notifPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        GatewayLog.init(applicationContext)
         setContentView(R.layout.activity_main)
 
         bindViews()
@@ -119,15 +140,19 @@ class MainActivity : AppCompatActivity() {
 
         btnScanDevices = findViewById(R.id.btnScanDevices)
         etTargetPort = findViewById(R.id.etTargetPort)
+        etScanExtraPorts = findViewById(R.id.etScanExtraPorts)
         etTargetMac = findViewById(R.id.etTargetMac)
         etManualUpstream = findViewById(R.id.etManualUpstream)
 
         btnToggle = findViewById(R.id.btnToggle)
         btnCopyUrl = findViewById(R.id.btnCopyUrl)
         btnCopyLogs = findViewById(R.id.btnCopyLogs)
+        btnExportLogs = findViewById(R.id.btnExportLogs)
         btnClearLogs = findViewById(R.id.btnClearLogs)
+        tvLogPath = findViewById(R.id.tvLogPath)
         tvLogs = findViewById(R.id.tvLogs)
         tvLogs.movementMethod = ScrollingMovementMethod()
+        tvLogPath.text = "持久化日志：${GatewayLog.getCurrentLogPath()}"
     }
 
     private fun setupListeners() {
@@ -235,26 +260,27 @@ class MainActivity : AppCompatActivity() {
         btnImportCert.setOnClickListener { pickCertLauncher.launch(arrayOf("*/*")) }
         btnImportKey.setOnClickListener { pickKeyLauncher.launch(arrayOf("*/*")) }
 
-        // Step 3: Scan hotspot LAN devices to bind iPhone MAC or IP
+        // Step 3: Scan hotspot LAN devices & open ports to bind iPhone MAC or IP
         btnScanDevices.setOnClickListener {
             val cfg = readConfigFromUi()
+            GatewayConfig.save(this, cfg)
             btnScanDevices.isEnabled = false
-            btnScanDevices.text = "正在扫描热点内网设备..."
+            btnScanDevices.text = "正在全网段扫描设备与端口..."
 
             lifecycleScope.launch {
-                val neighbors = UpstreamDiscovery.scanNeighbors(cfg.targetPort)
+                val report = UpstreamDiscovery.scanLanPorts(cfg.targetPort, cfg.scanExtraPorts)
                 btnScanDevices.isEnabled = true
-                btnScanDevices.text = "扫描当前热点在线设备（点选绑定主 iPhone）"
+                btnScanDevices.text = "扫描局域网设备与端口（点选绑定主 iPhone）"
 
-                if (neighbors.isEmpty()) {
+                if (report.entries.isEmpty()) {
                     Toast.makeText(
                         this@MainActivity,
-                        "未扫描到热点内网设备，请确认：1) 已授 Root 权限；2) 本机已开热点且主 iPhone 已连上",
+                        "未扫描到局域网在线设备（已探测 ${report.totalProbedIps} 个 IP），请确认已开启热点且主 iPhone 已连上",
                         Toast.LENGTH_LONG
                     ).show()
                     return@launch
                 }
-                showDevicePickerDialog(neighbors, cfg.targetPort)
+                showDevicePickerDialog(report)
             }
         }
 
@@ -292,13 +318,26 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnCopyLogs.setOnClickListener {
-            val content = GatewayLog.logsFlow.value
-            if (content.isBlank()) {
-                Toast.makeText(this, "暂无日志可复制", Toast.LENGTH_SHORT).show()
-            } else {
-                copyText("CarWithin Gateway Logs", content)
-                Toast.makeText(this, "已复制全部运行日志", Toast.LENGTH_SHORT).show()
-            }
+            val cfg = readConfigFromUi()
+            val report = GatewayLog.buildDiagnosticReport(this, cfg)
+            copyText("CarWithin Gateway Diagnostic Logs", report)
+            Toast.makeText(this, "已复制完整诊断日志（含设备信息与脱敏配置）", Toast.LENGTH_SHORT).show()
+        }
+
+        btnExportLogs.setOnClickListener {
+            val options = arrayOf("系统分享日志文件（微信 / Telegram / AirDrop）", "另存为本地文件（下载目录 / 文档）")
+            AlertDialog.Builder(this)
+                .setTitle("导出开发诊断日志")
+                .setItems(options) { _, which ->
+                    if (which == 0) {
+                        exportDiagnosticLogFile()
+                    } else {
+                        val ts = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+                        exportLogsLauncher.launch("carwithin-diag-$ts.log")
+                    }
+                }
+                .setNegativeButton("取消", null)
+                .show()
         }
 
         btnClearLogs.setOnClickListener { GatewayLog.clear() }
@@ -337,39 +376,87 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showDevicePickerDialog(neighbors: List<NeighborEntry>, targetPort: Int) {
+    private fun showDevicePickerDialog(report: LanScanReport) {
+        val neighbors = report.entries
+        val primaryPort = report.scannedPorts.firstOrNull() ?: 9888
         val labels = neighbors.map { entry ->
-            val badge = if (entry.portOpen) "★ 已发现 CarWithin ($targetPort)" else "在线设备"
+            val badge = if (entry.portOpen) "★ 已发现目标端口 ($primaryPort)" else if (entry.openPorts.isNotEmpty()) "发现其他开放端口" else "在线设备"
             val macStr = entry.mac.ifBlank { "未知 MAC" }
-            "${entry.ip}  [$badge]\nMAC: $macStr"
+            val ifStr = entry.iface.ifBlank { "-" }
+            val portsLine = if (entry.openPorts.isEmpty()) {
+                "开放端口: 无"
+            } else {
+                "开放端口: " + entry.openPorts.joinToString(", ") { p ->
+                    val b = if (p.banner.isNotBlank()) " (${p.banner})" else ""
+                    "${p.port}[${p.rttMs}ms]$b"
+                }
+            }
+            "${entry.ip}  [$badge]\nMAC: $macStr  |  网卡: $ifStr\n$portsLine"
         }.toTypedArray()
 
         AlertDialog.Builder(this)
-            .setTitle("选择主 iPhone（热点内网设备）")
+            .setTitle("局域网扫描结果（耗时 ${report.durationMs}ms，发现 ${neighbors.size} 台）")
             .setItems(labels) { _, which ->
                 val picked = neighbors[which]
-                val actions = arrayOf(
-                    "绑定 MAC：${picked.mac.ifBlank { "无" }}（推荐，iPhone IP 变了自动追踪）",
-                    "临时固定内网 IP：${picked.ip}（不自动追踪）"
-                )
+                val actions = mutableListOf<String>()
+                if (picked.mac.isNotBlank()) {
+                    actions.add("绑定 MAC：${picked.mac}（推荐，iPhone IP 变了自动追踪）")
+                }
+                actions.add("临时固定内网 IP：${picked.ip}（不自动追踪）")
+                val candidatePort = picked.openPorts.firstOrNull()?.port
+                if (candidatePort != null && candidatePort != primaryPort) {
+                    actions.add("绑定 MAC/IP 并将目标端口设为 $candidatePort")
+                }
+
                 AlertDialog.Builder(this)
-                    .setTitle("如何绑定 ${picked.ip}？")
-                    .setItems(actions) { _, mode ->
-                        if (mode == 0 && picked.mac.isNotBlank()) {
+                    .setTitle("如何配置 ${picked.ip}？")
+                    .setItems(actions.toTypedArray()) { _, mode ->
+                        val chosen = actions[mode]
+                        if (chosen.startsWith("绑定 MAC：")) {
                             etTargetMac.setText(picked.mac)
                             etManualUpstream.setText("")
                             Toast.makeText(this, "已绑定 MAC ${picked.mac}，IP 变动将自动追踪", Toast.LENGTH_SHORT).show()
-                        } else {
+                        } else if (chosen.startsWith("临时固定")) {
                             etManualUpstream.setText(picked.ip)
                             Toast.makeText(this, "已填入内网目标 IP：${picked.ip}", Toast.LENGTH_SHORT).show()
+                        } else if (candidatePort != null) {
+                            etTargetPort.setText(candidatePort.toString())
+                            if (picked.mac.isNotBlank()) {
+                                etTargetMac.setText(picked.mac)
+                                etManualUpstream.setText("")
+                            } else {
+                                etManualUpstream.setText(picked.ip)
+                            }
+                            Toast.makeText(this, "已设为端口 $candidatePort", Toast.LENGTH_SHORT).show()
                         }
                         GatewayConfig.save(this, readConfigFromUi())
                     }
                     .setNegativeButton("取消", null)
                     .show()
             }
-            .setNegativeButton("取消", null)
+            .setNegativeButton("关闭", null)
             .show()
+    }
+
+    private fun exportDiagnosticLogFile() {
+        try {
+            val cfg = readConfigFromUi()
+            val file = GatewayLog.exportDiagnosticFile(this, cfg)
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                this,
+                "${packageName}.fileprovider",
+                file
+            )
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "CarWithin Gateway 诊断日志 (${file.name})")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(shareIntent, "导出 / 分享诊断日志文件"))
+        } catch (e: Exception) {
+            Toast.makeText(this, "导出日志失败: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun showTutorialDialog() {
@@ -448,6 +535,7 @@ class MainActivity : AppCompatActivity() {
         cbAutoDdns.isChecked = cfg.autoDdns
         etAcmeEmail.setText(cfg.acmeEmail)
         etTargetPort.setText(cfg.targetPort.toString())
+        etScanExtraPorts.setText(cfg.scanExtraPorts)
         etTargetMac.setText(cfg.targetMac)
         etManualUpstream.setText(cfg.manualUpstreamIp)
 
@@ -473,6 +561,7 @@ class MainActivity : AppCompatActivity() {
             cloudflareApiToken = etCfToken.text.toString().trim(),
             acmeEmail = etAcmeEmail.text.toString().trim(),
             targetPort = etTargetPort.text.toString().trim().toIntOrNull() ?: 9888,
+            scanExtraPorts = etScanExtraPorts.text.toString().trim(),
             targetMac = etTargetMac.text.toString().trim(),
             manualUpstreamIp = etManualUpstream.text.toString().trim(),
         )

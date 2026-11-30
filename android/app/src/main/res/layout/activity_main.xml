@@ -386,9 +386,27 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="iPhone 每次重连热点 IP 都可能变动。推荐留空手动 IP：网关每 4 秒自动按 MAC 或 9888 端口追踪主 iPhone 最新内网 IP 并无缝热更新。"
+                android:text="支持全网段并发扫描局域网/热点设备与对应端口（结果自动写入持久化日志）。推荐绑定主 iPhone MAC：IP 变动时网关每 4 秒自动追踪并热更新。"
                 android:textColor="#9CA3AF"
                 android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="附加扫描端口（可选，逗号分隔，会与 CarWithin 端口一并扫描并记入日志）"
+                android:textColor="#D1D5DB"
+                android:textSize="12sp" />
+
+            <EditText
+                android:id="@+id/etScanExtraPorts"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="例如：80,443,8080,7000（留空则仅扫主端口）"
+                android:inputType="text"
+                android:textColor="#F9FAFB"
+                android:textColorHint="#6B7280"
+                android:textSize="14sp" />
 
             <Button
                 android:id="@+id/btnScanDevices"
@@ -396,7 +414,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:backgroundTint="#1F2937"
-                android:text="扫描当前热点在线设备（点选绑定主 iPhone）"
+                android:text="扫描局域网 / 热点设备与对应端口"
                 android:textColor="#93C5FD"
                 android:textSize="13sp" />
 
@@ -581,12 +599,22 @@
                     android:textStyle="bold" />
 
                 <Button
+                    android:id="@+id/btnExportLogs"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="#1F2937"
+                    android:text="导出日志"
+                    android:textColor="#34D399"
+                    android:textSize="12sp" />
+
+                <Button
                     android:id="@+id/btnCopyLogs"
                     android:layout_width="wrap_content"
                     android:layout_height="36dp"
                     android:layout_marginEnd="6dp"
                     android:backgroundTint="#1F2937"
-                    android:text="复制日志"
+                    android:text="复制"
                     android:textColor="#93C5FD"
                     android:textSize="12sp" />
 
@@ -599,6 +627,15 @@
                     android:textColor="#9CA3AF"
                     android:textSize="12sp" />
             </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvLogPath"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="持久化日志路径：初始化中..."
+                android:textColor="#6B7280"
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/tvLogs"

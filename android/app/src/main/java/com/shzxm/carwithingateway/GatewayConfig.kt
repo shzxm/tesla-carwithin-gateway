@@ -14,6 +14,7 @@ data class GatewayConfig(
     val cloudflareApiToken: String = "",
     val acmeEmail: String = "",
     val targetPort: Int = 9888,
+    val scanExtraPorts: String = "80,443,8080,7000",
     val targetMac: String = "",
     val manualUpstreamIp: String = "",
 ) {
@@ -75,6 +76,7 @@ data class GatewayConfig(
                 cloudflareApiToken = sanitizeToken(sp.getString("cf_token", "") ?: ""),
                 acmeEmail = sp.getString("acme_email", "") ?: "",
                 targetPort = sp.getInt("target_port", 9888),
+                scanExtraPorts = sp.getString("scan_extra_ports", "80,443,8080,7000") ?: "80,443,8080,7000",
                 targetMac = sp.getString("target_mac", "") ?: "",
                 manualUpstreamIp = sp.getString("manual_upstream_ip", "") ?: "",
             )
@@ -91,6 +93,7 @@ data class GatewayConfig(
                 putString("cf_token", sanitizeToken(config.cloudflareApiToken))
                 putString("acme_email", config.acmeEmail.trim())
                 putInt("target_port", config.targetPort)
+                putString("scan_extra_ports", config.scanExtraPorts.trim())
                 putString("target_mac", config.targetMac.trim())
                 putString("manual_upstream_ip", config.manualUpstreamIp.trim())
                 apply()
