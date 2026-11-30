@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -76,7 +77,11 @@ func NewProxyEngine(initialUpstream string) *ProxyEngine {
 			Timeout:   5 * time.Second,
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
-		ForceAttemptHTTP2:     false, // Keep HTTP/1.1 for clean WebSocket upgrades
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify: true, // CarWithin on iPhone uses a local self-signed HTTPS certificate
+		},
+		TLSNextProto:          make(map[string]func(authority string, c *tls.Conn) http.RoundTripper), // Force HTTP/1.1 over TLS so WebSocket 101 upgrades work reliably
+		ForceAttemptHTTP2:     false,
 		MaxIdleConns:          64,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   5 * time.Second,
@@ -120,7 +125,7 @@ func (e *ProxyEngine) SetUpstream(raw string) error {
 		return nil
 	}
 	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
-		raw = "http://" + raw
+		raw = "https://" + raw
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Host == "" {

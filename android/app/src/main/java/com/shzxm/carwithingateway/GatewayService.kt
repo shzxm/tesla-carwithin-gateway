@@ -61,7 +61,7 @@ class GatewayService : Service() {
         GatewayLog.append("========== 启动 CarWithin Gateway ==========")
         val subnets = UpstreamDiscovery.detectLocalSubnets()
         val subnetInfo = if (subnets.isEmpty()) "无" else subnets.joinToString(", ") { "${it.iface}:${it.localIp}/${it.prefixLength}" }
-        GatewayLog.append("[env] domain=${cfg.domain} hijack=${cfg.hijackIp}:${cfg.listenPort} targetPort=${cfg.targetPort} mac=${cfg.targetMac.ifBlank { "auto" }} ifaces=[$subnetInfo]")
+        GatewayLog.append("[env] domain=${cfg.domain} hijack=${cfg.hijackIp}:${cfg.listenPort} upstream=${cfg.normalizedUpstreamScheme()}://:${cfg.targetPort} mac=${cfg.targetMac.ifBlank { "auto" }} ifaces=[$subnetInfo]")
 
         if (!RootIptables.hasRoot()) {
             GatewayLog.append("[错误] 未获取到 Root 权限，请在 Magisk / KernelSU 中授权！")
@@ -125,10 +125,11 @@ class GatewayService : Service() {
             return
         }
 
+        val manualUrl = cfg.buildManualUpstreamUrl()
         GatewayLog.updateState(
             running = true,
             statusText = "运行中 (${cfg.hijackIp}:${cfg.listenPort} -> :${cfg.listenPort})",
-            currentUpstream = if (cfg.manualUpstreamIp.isNotBlank()) "${cfg.manualUpstreamIp}:${cfg.targetPort}" else "等待发现主 iPhone..."
+            currentUpstream = if (manualUrl.isNotEmpty()) manualUrl else "等待发现主 iPhone..."
         )
         updateNotification("运行中 · ${cfg.domain}:${cfg.listenPort}", "正在监听本地 5GHz 热点")
 
@@ -137,13 +138,15 @@ class GatewayService : Service() {
 
     private fun startUpstreamDiscoveryLoop(cfg: GatewayConfig) {
         discoveryJob?.cancel()
+        val scheme = cfg.normalizedUpstreamScheme()
+        val manualUrl = cfg.buildManualUpstreamUrl()
         discoveryJob = scope.launch {
             var lastPushed = ""
             while (isActive) {
-                val target = if (cfg.manualUpstreamIp.isNotBlank()) {
-                    "http://" + cfg.manualUpstreamIp.trim() + ":" + cfg.targetPort
+                val target = if (manualUrl.isNotEmpty()) {
+                    manualUrl
                 } else {
-                    UpstreamDiscovery.discover(cfg.targetPort, cfg.targetMac) ?: ""
+                    UpstreamDiscovery.discover(cfg.targetPort, cfg.targetMac, scheme) ?: ""
                 }
 
                 if (target.isNotEmpty() && target != lastPushed) {
@@ -191,6 +194,7 @@ class GatewayService : Service() {
     }
 
     private fun stopGateway() {
+        val wasActive = activeConfig != null || proxyProcess != null || discoveryJob != null || GatewayLog.stateFlow.value.running
         GatewayLog.updateState(running = false, statusText = "已停止", currentUpstream = "未探测")
         discoveryJob?.cancel()
         discoveryJob = null
@@ -200,8 +204,11 @@ class GatewayService : Service() {
         activeConfig?.let {
             RootIptables.removeRules(it.hijackIp, it.listenPort)
         }
+        activeConfig = null
         releaseWakeLock()
-        GatewayLog.append("========== 网关已停止 ==========")
+        if (wasActive) {
+            GatewayLog.append("========== 网关已停止 ==========")
+        }
     }
 
     override fun onDestroy() {

@@ -64,6 +64,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etTargetPort: EditText
     private lateinit var etScanExtraPorts: EditText
     private lateinit var etTargetMac: EditText
+    private lateinit var rgUpstreamScheme: RadioGroup
+    private lateinit var rbUpstreamHttps: RadioButton
+    private lateinit var rbUpstreamHttp: RadioButton
     private lateinit var etManualUpstream: EditText
 
     // Step 4: Start / Stop & logs
@@ -142,6 +145,9 @@ class MainActivity : AppCompatActivity() {
         etTargetPort = findViewById(R.id.etTargetPort)
         etScanExtraPorts = findViewById(R.id.etScanExtraPorts)
         etTargetMac = findViewById(R.id.etTargetMac)
+        rgUpstreamScheme = findViewById(R.id.rgUpstreamScheme)
+        rbUpstreamHttps = findViewById(R.id.rbUpstreamHttps)
+        rbUpstreamHttp = findViewById(R.id.rbUpstreamHttp)
         etManualUpstream = findViewById(R.id.etManualUpstream)
 
         btnToggle = findViewById(R.id.btnToggle)
@@ -537,6 +543,11 @@ class MainActivity : AppCompatActivity() {
         etTargetPort.setText(cfg.targetPort.toString())
         etScanExtraPorts.setText(cfg.scanExtraPorts)
         etTargetMac.setText(cfg.targetMac)
+        if (cfg.normalizedUpstreamScheme() == "http") {
+            rbUpstreamHttp.isChecked = true
+        } else {
+            rbUpstreamHttps.isChecked = true
+        }
         etManualUpstream.setText(cfg.manualUpstreamIp)
 
         if (cfg.tlsMode == "manual") {
@@ -561,6 +572,7 @@ class MainActivity : AppCompatActivity() {
             cloudflareApiToken = etCfToken.text.toString().trim(),
             acmeEmail = etAcmeEmail.text.toString().trim(),
             targetPort = etTargetPort.text.toString().trim().toIntOrNull() ?: 9888,
+            upstreamScheme = if (rbUpstreamHttp.isChecked) "http" else "https",
             scanExtraPorts = etScanExtraPorts.text.toString().trim(),
             targetMac = etTargetMac.text.toString().trim(),
             manualUpstreamIp = etManualUpstream.text.toString().trim(),

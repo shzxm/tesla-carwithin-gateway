@@ -150,6 +150,7 @@ object GatewayLog {
         sb.appendLine("  tls_mode         = ${cfg.tlsMode}")
         sb.appendLine("  cf_token         = $maskedToken")
         sb.appendLine("  target_port      = ${cfg.targetPort}")
+        sb.appendLine("  upstream_scheme  = ${cfg.normalizedUpstreamScheme()}")
         sb.appendLine("  scan_extra_ports = ${cfg.scanExtraPorts}")
         sb.appendLine("  target_mac       = ${cfg.targetMac.ifBlank { "(自动)" }}")
         sb.appendLine("  manual_upstream  = ${cfg.manualUpstreamIp.ifBlank { "(自动追踪)" }}")

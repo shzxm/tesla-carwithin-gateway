@@ -15,6 +15,11 @@ import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509TrustManager
 
 data class OpenPortInfo(
     val port: Int,
@@ -72,14 +77,19 @@ object UpstreamDiscovery {
      * Reads Android ARP/neighbor table and probes `targetPort` (default 9888) to locate the main iPhone.
      * Falls back to a fast `/24` LAN subnet sweep on hotspot/Wi-Fi interfaces if ARP table has no match yet.
      */
-    suspend fun discover(targetPort: Int, preferredMac: String = ""): String? = withContext(Dispatchers.IO) {
+    suspend fun discover(
+        targetPort: Int,
+        preferredMac: String = "",
+        scheme: String = "https",
+    ): String? = withContext(Dispatchers.IO) {
+        val normalizedScheme = if (scheme.equals("http", ignoreCase = true)) "http" else "https"
         val entries = readNeighbors()
         val normalizedMac = preferredMac.trim().lowercase()
 
         if (normalizedMac.isNotEmpty()) {
             val macMatch = entries.firstOrNull { it.mac.equals(normalizedMac, ignoreCase = true) }
             if (macMatch != null) {
-                return@withContext "http://${macMatch.ip}:$targetPort"
+                return@withContext "$normalizedScheme://${macMatch.ip}:$targetPort"
             }
         }
 
@@ -92,7 +102,7 @@ object UpstreamDiscovery {
                 }.awaitAll().firstOrNull { it != null }
             }
             if (foundInArp != null) {
-                return@withContext "http://$foundInArp:$targetPort"
+                return@withContext "$normalizedScheme://$foundInArp:$targetPort"
             }
         }
 
@@ -116,8 +126,8 @@ object UpstreamDiscovery {
         }
 
         if (foundInSweep != null) {
-            GatewayLog.append("[discovery] 全网段端口扫描命中目标: $foundInSweep:$targetPort")
-            return@withContext "http://$foundInSweep:$targetPort"
+            GatewayLog.append("[discovery] 全网段端口扫描命中目标: $normalizedScheme://$foundInSweep:$targetPort")
+            return@withContext "$normalizedScheme://$foundInSweep:$targetPort"
         }
         null
     }
@@ -341,11 +351,66 @@ object UpstreamDiscovery {
         }
     }
 
+    private val insecureSslSocketFactory by lazy {
+        val tm = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?) {}
+            override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) {}
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+        SSLContext.getInstance("TLS").apply {
+            init(null, arrayOf(tm), SecureRandom())
+        }.socketFactory
+    }
+
     /**
-     * Lightweight HTTP HEAD probe to capture status line / Server header for diagnostic logging.
+     * Lightweight TLS/HTTP HEAD probe to capture protocol, status line & Server header for diagnostic logging.
      */
     private fun probeHttpBanner(ip: String, port: Int, timeoutMs: Int): String {
-        if (port == 443 || port == 8443) return "TLS"
+        val preferTls = port == 443 || port == 8443 || port == 9888
+        if (preferTls) {
+            val tlsBanner = probeTlsHttpBanner(ip, port, timeoutMs + 250)
+            if (tlsBanner.isNotBlank()) return tlsBanner
+        }
+        val plainBanner = probePlainHttpBanner(ip, port, timeoutMs)
+        if (plainBanner.isNotBlank()) return plainBanner
+        if (!preferTls) {
+            return probeTlsHttpBanner(ip, port, timeoutMs + 250)
+        }
+        return ""
+    }
+
+    private fun probeTlsHttpBanner(ip: String, port: Int, timeoutMs: Int): String {
+        return try {
+            Socket().use { rawSocket ->
+                rawSocket.connect(InetSocketAddress(ip, port), timeoutMs)
+                rawSocket.soTimeout = timeoutMs
+                (insecureSslSocketFactory.createSocket(rawSocket, ip, port, true) as SSLSocket).use { ssl ->
+                    ssl.soTimeout = timeoutMs
+                    ssl.startHandshake()
+                    val writer = OutputStreamWriter(ssl.outputStream, Charsets.US_ASCII)
+                    writer.write("HEAD / HTTP/1.1\r\nHost: $ip:$port\r\nConnection: close\r\n\r\n")
+                    writer.flush()
+                    val reader = BufferedReader(InputStreamReader(ssl.inputStream, Charsets.ISO_8859_1))
+                    val statusLine = reader.readLine()?.trim()
+                    if (statusLine.isNullOrBlank()) return "HTTPS"
+                    if (!statusLine.startsWith("HTTP/")) return "HTTPS | ${statusLine.take(32)}"
+                    var server = ""
+                    for (i in 0 until 8) {
+                        val hdr = reader.readLine() ?: break
+                        if (hdr.isBlank()) break
+                        if (hdr.startsWith("Server:", ignoreCase = true)) {
+                            server = hdr.substringAfter(":").trim().take(28)
+                        }
+                    }
+                    if (server.isNotBlank()) "HTTPS $statusLine | $server" else "HTTPS ${statusLine.take(32)}"
+                }
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun probePlainHttpBanner(ip: String, port: Int, timeoutMs: Int): String {
         return try {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(ip, port), timeoutMs)

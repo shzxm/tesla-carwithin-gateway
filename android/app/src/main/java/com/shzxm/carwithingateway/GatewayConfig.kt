@@ -14,16 +14,28 @@ data class GatewayConfig(
     val cloudflareApiToken: String = "",
     val acmeEmail: String = "",
     val targetPort: Int = 9888,
+    val upstreamScheme: String = "https", // "https" (CarWithin default) or "http"
     val scanExtraPorts: String = "80,443,8080,7000",
     val targetMac: String = "",
     val manualUpstreamIp: String = "",
 ) {
-    fun toCoreJson(dataDir: String, certFile: String, keyFile: String): String {
-        val initialUpstream = if (manualUpstreamIp.isNotBlank()) {
-            "http://${manualUpstreamIp.trim()}:$targetPort"
-        } else {
-            ""
+    fun normalizedUpstreamScheme(): String {
+        return if (upstreamScheme.equals("http", ignoreCase = true)) "http" else "https"
+    }
+
+    fun buildManualUpstreamUrl(): String {
+        val raw = manualUpstreamIp.trim()
+        if (raw.isEmpty()) return ""
+        if (raw.startsWith("https://", ignoreCase = true) || raw.startsWith("http://", ignoreCase = true)) {
+            return raw.trimEnd('/')
         }
+        val scheme = normalizedUpstreamScheme()
+        val hostPort = if (raw.contains(':')) raw else "$raw:$targetPort"
+        return "$scheme://$hostPort"
+    }
+
+    fun toCoreJson(dataDir: String, certFile: String, keyFile: String): String {
+        val initialUpstream = buildManualUpstreamUrl()
         return JSONObject().apply {
             put("domain", domain.trim())
             put("ddns_ip", hijackIp.trim().ifEmpty { "100.64.0.1" })
@@ -76,6 +88,7 @@ data class GatewayConfig(
                 cloudflareApiToken = sanitizeToken(sp.getString("cf_token", "") ?: ""),
                 acmeEmail = sp.getString("acme_email", "") ?: "",
                 targetPort = sp.getInt("target_port", 9888),
+                upstreamScheme = sp.getString("upstream_scheme", "https") ?: "https",
                 scanExtraPorts = sp.getString("scan_extra_ports", "80,443,8080,7000") ?: "80,443,8080,7000",
                 targetMac = sp.getString("target_mac", "") ?: "",
                 manualUpstreamIp = sp.getString("manual_upstream_ip", "") ?: "",
@@ -93,6 +106,7 @@ data class GatewayConfig(
                 putString("cf_token", sanitizeToken(config.cloudflareApiToken))
                 putString("acme_email", config.acmeEmail.trim())
                 putInt("target_port", config.targetPort)
+                putString("upstream_scheme", config.normalizedUpstreamScheme())
                 putString("scan_extra_ports", config.scanExtraPorts.trim())
                 putString("target_mac", config.targetMac.trim())
                 putString("manual_upstream_ip", config.manualUpstreamIp.trim())

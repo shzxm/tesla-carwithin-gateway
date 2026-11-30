@@ -478,6 +478,41 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
+                android:text="主 iPhone 目标协议（CarWithin 默认 HTTPS，自动跳过局域网自签证书）"
+                android:textColor="#D1D5DB"
+                android:textSize="12sp" />
+
+            <RadioGroup
+                android:id="@+id/rgUpstreamScheme"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <RadioButton
+                    android:id="@+id/rbUpstreamHttps"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:checked="true"
+                    android:text="HTTPS（默认）"
+                    android:textColor="#F9FAFB"
+                    android:textSize="13sp" />
+
+                <RadioButton
+                    android:id="@+id/rbUpstreamHttp"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="HTTP（明文）"
+                    android:textColor="#F9FAFB"
+                    android:textSize="13sp" />
+            </RadioGroup>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
                 android:text="手动指定内网 IP（仅临时固定用，留空则启用自动追踪）"
                 android:textColor="#D1D5DB"
                 android:textSize="12sp" />
