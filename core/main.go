@@ -27,9 +27,10 @@ type Config struct {
 	TLSMode            string `json:"tls_mode"` // "cloudflare" or "manual"
 	CloudflareAPIToken string `json:"cloudflare_api_token"`
 	ACMEEmail          string `json:"acme_email"`
-	CertFile           string `json:"cert_file"`
-	KeyFile            string `json:"key_file"`
-	DataDir            string `json:"data_dir"`
+	CertFile           string   `json:"cert_file"`
+	KeyFile            string   `json:"key_file"`
+	DataDir            string   `json:"data_dir"`
+	DNSServers         []string `json:"dns_servers"`
 }
 
 func loadConfig(path string) (Config, error) {
@@ -70,6 +71,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("[core] failed to load config: %v", err)
 	}
+	initDNSResolver(cfg.DNSServers)
 
 	switch strings.ToLower(strings.TrimSpace(*action)) {
 	case "list-zones":

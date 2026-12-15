@@ -1,6 +1,8 @@
 package com.shzxm.carwithingateway
 
 import android.content.Context
+import android.net.ConnectivityManager
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -34,7 +36,12 @@ data class GatewayConfig(
         return "$scheme://$hostPort"
     }
 
-    fun toCoreJson(dataDir: String, certFile: String, keyFile: String): String {
+    fun toCoreJson(
+        dataDir: String,
+        certFile: String,
+        keyFile: String,
+        dnsServers: List<String> = emptyList(),
+    ): String {
         val initialUpstream = buildManualUpstreamUrl()
         return JSONObject().apply {
             put("domain", domain.trim())
@@ -49,6 +56,7 @@ data class GatewayConfig(
             put("cert_file", certFile)
             put("key_file", keyFile)
             put("data_dir", dataDir)
+            put("dns_servers", JSONArray(dnsServers))
         }.toString(2)
     }
 
@@ -56,13 +64,28 @@ data class GatewayConfig(
         val dataDir = File(context.filesDir, "gateway_data").apply { mkdirs() }
         val certFile = File(context.filesDir, "manual_fullchain.pem").takeIf { tlsMode == "manual" }?.absolutePath ?: ""
         val keyFile = File(context.filesDir, "manual_privkey.pem").takeIf { tlsMode == "manual" }?.absolutePath ?: ""
+        val dnsServers = detectSystemDnsServers(context)
         val configFile = File(dataDir, "config.json")
-        configFile.writeText(toCoreJson(dataDir.absolutePath, certFile, keyFile))
+        configFile.writeText(toCoreJson(dataDir.absolutePath, certFile, keyFile, dnsServers))
         return configFile
     }
 
     companion object {
         private const val PREF_NAME = "carwithin_gateway_prefs"
+
+        fun detectSystemDnsServers(context: Context): List<String> {
+            return try {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                val linkProps = cm?.getLinkProperties(cm.activeNetwork)
+                linkProps?.dnsServers
+                    ?.mapNotNull { it.hostAddress?.trim() }
+                    ?.filter { it.isNotEmpty() && it != "127.0.0.1" && it != "::1" }
+                    ?.distinct()
+                    ?: emptyList()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
 
         fun sanitizeToken(raw: String): String {
             var s = raw
