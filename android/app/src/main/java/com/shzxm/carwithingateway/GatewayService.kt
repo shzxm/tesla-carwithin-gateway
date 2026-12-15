@@ -95,9 +95,10 @@ class GatewayService : Service() {
             return
         }
 
-        GatewayLog.append("[core] 启动反代核心 (${coreBin.name})...")
+        GatewayLog.append("[core] 启动反代核心 (${coreBin.name}, root)...")
         try {
-            val pb = ProcessBuilder(coreBin.absolutePath, "-config", configFile.absolutePath)
+            val coreCmd = "exec '${coreBin.absolutePath}' -config '${configFile.absolutePath}'"
+            val pb = ProcessBuilder("su", "-c", coreCmd)
             pb.redirectErrorStream(true)
             val proc = pb.start()
             proxyProcess = proc
